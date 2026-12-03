@@ -4,6 +4,7 @@ on:
   issues:
     types: [opened]
 
+# Wajib ada agar jika 3 issue dibuat bersamaan, antre satu per satu
 concurrency:
   group: auto-assign-queue
   cancel-in-progress: false
@@ -14,22 +15,10 @@ jobs:
     permissions:
       issues: write
     steps:
-      # 1. Ambil file state terakhir dari GitHub Cache
-      - name: Restore assign state
-        id: cache-state
-        uses: actions/cache/restore@v4
-        with:
-          path: assign_index.txt
-          key: assign-state-${{ github.run_id }}
-          restore-keys: |
-            assign-state-
-
-      # 2. Baca index, assign issue sesuai iterasi, dan naikkan index
-      - name: Assign issue by strict iteration
+      - name: Assign issue strictly by iteration
         uses: actions/github-script@v7
         with:
           script: |
-            const fs = require('fs');
             const members = [
               'HaydarK03',
               'ikhsanadzani',
@@ -39,32 +28,33 @@ jobs:
               'sulfar0'
             ];
 
-            // Baca state terakhir dari file (jika belum ada, mulai dari 0)
-            let currentIndex = 0;
-            if (fs.existsSync('assign_index.txt')) {
-              const content = fs.readFileSync('assign_index.txt', 'utf8').trim();
-              currentIndex = parseInt(content, 10) || 0;
-            }
+            // Ambil semua issue di repo (baik open maupun closed)
+            const allIssues = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'all'
+            });
 
-            // Tentukan anggota pada iterasi saat ini
+            // Filter: hanya ambil Issue (bukan PR) yang SUDAH memiliki assignee
+            // dan bukan issue yang baru saja dibuka saat ini
+            const assignedIssues = allIssues.filter(issue => 
+              !issue.pull_request && 
+              issue.number !== context.issue.number &&
+              issue.assignees && 
+              issue.assignees.length > 0
+            );
+
+            // Index giliran = jumlah total issue yang sudah pernah di-assign sebelumnya
+            const currentIndex = assignedIssues.length;
             const selected = members[currentIndex % members.length];
             const iteration = Math.floor(currentIndex / members.length) + 1;
-            console.log(`Iterasi ke-${iteration} | Giliran: ${selected} (Index: ${currentIndex})`);
 
-            // Assign issue ke anggota terpilih
+            console.log(`Total issue ter-assign sebelumnya: ${currentIndex}`);
+            console.log(`Iterasi ke-${iteration} | Giliran: ${selected}`);
+
             await github.rest.issues.addAssignees({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: context.issue.number,
               assignees: [selected]
             });
-
-            // Simpan state berikutnya ke file
-            fs.writeFileSync('assign_index.txt', String(currentIndex + 1));
-
-      # 3. Simpan kembali state terbaru ke GitHub Cache untuk issue berikutnya
-      - name: Save assign state
-        uses: actions/cache/save@v4
-        with:
-          path: assign_index.txt
-          key: assign-state-${{ github.run_id }}
