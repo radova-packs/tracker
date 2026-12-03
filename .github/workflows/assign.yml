@@ -1,16 +1,70 @@
-name:  Issue Task Assigne
+name: Issue Task Assignee
+
 on:
   issues:
     types: [opened]
+
+# Memastikan workflow berjalan satu per satu (antre) jika banyak issue dibuat bersamaan
+concurrency:
+  group: auto-assign-queue
+  cancel-in-progress: false
 
 jobs:
   assign:
     runs-on: ubuntu-latest
     permissions:
       issues: write
+      actions: write # Izin untuk membaca dan mengubah Repository Variable
     steps:
-      - name: Auto-assign issue
-        uses: pozil/auto-assign-issue@v4.1.0
+      - name: Strict Round-Robin with Saved State
+        uses: actions/github-script@v7
         with:
-          assignees: HaydarK03, ikhsanadzani, KiruyaaR26, muaskar029-pixel, Poco212, sulfar0
-          numOfAssignee: 1
+          script: |
+            const members = [
+              'HaydarK03',
+              'ikhsanadzani',
+              'KiruyaaR26',
+              'muaskar029-pixel',
+              'Poco212',
+              'sulfar0'
+            ];
+
+            // 1. Ambil state index terakhir dari Repository Variable
+            let currentIndex = 0;
+            try {
+              const { data } = await github.rest.actions.getRepoVariable({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: 'ASSIGN_INDEX'
+              });
+              currentIndex = parseInt(data.value, 10) || 0;
+            } catch (e) {
+              // Jika variable belum dibuat, otomatis buat dengan nilai 0
+              await github.rest.actions.createRepoVariable({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: 'ASSIGN_INDEX',
+                value: '0'
+              });
+            }
+
+            // 2. Hitung siapa yang mendapat giliran berdasarkan state
+            const selected = members[currentIndex % members.length];
+            const iteration = Math.floor(currentIndex / members.length) + 1;
+            console.log(`Iterasi ke-${iteration} | Giliran: ${selected} (Index: ${currentIndex})`);
+
+            // 3. Assign issue ke anggota terpilih
+            await github.rest.issues.addAssignees({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              assignees: [selected]
+            });
+
+            // 4. Simpan state baru (index + 1) untuk issue berikutnya
+            await github.rest.actions.updateRepoVariable({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              name: 'ASSIGN_INDEX',
+              value: String(currentIndex + 1)
+            });
